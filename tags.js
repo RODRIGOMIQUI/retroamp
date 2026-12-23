@@ -625,6 +625,8 @@
     t.tags = info;
     releaseCover(t);
     t.title = trackTitle(file, info);
+    // A letra é procurada de novo com o artista e o título novos (lyrics.js percebe a troca das tags)
+    t.lyricsQuery = null;
     if (!t.lrcFile) t.lyricsPromise = null;
     updateRow(t);
     if (t === currentTrack) updateNowPlaying();

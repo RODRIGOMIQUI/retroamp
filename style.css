@@ -498,6 +498,8 @@ input[type="range"]::-moz-range-thumb {
 /* ---------- Letra ---------- */
 .ly-body { display: flex; flex-direction: column; gap: 4px; }
 .ly-top { display: flex; align-items: center; gap: 3px; }
+.ly-find { display: flex; gap: 3px; }
+.ly-find .field { flex: 1; }
 .ly-status { flex: 1; min-width: 0; color: var(--label); font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ly-status b { color: var(--accent); }
 .ly-offset { font-family: var(--font-lcd); font-size: 14px; color: var(--lcd); min-width: 40px; text-align: center; }
