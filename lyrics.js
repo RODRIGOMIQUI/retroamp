@@ -6,6 +6,7 @@
    (USLT) → cache local (letras já baixadas) → LRCLIB (lrclib.net, base aberta
    de letras sincronizadas) → lyrics.ovh (só texto, reserva quando o LRCLIB
    está fora do ar ou não tem a música).
+   PROCURAR busca direto na internet com o artista e o título digitados.
    GRAVAR coloca a letra baixada dentro do MP3 (ID3 USLT) via window.RetroTags.
    Usa globais de player.js: $, settings, saveSettings, audio, loadedTrack, flashMessage,
    currentTrack, stopped.
@@ -19,8 +20,16 @@
   const offsetEl = $('#ly-offset');
   const otherBtn = $('#ly-other');
   const saveBtn = $('#ly-save');
+  const findForm = $('#ly-find');
+  const artistInput = $('#ly-artist');
+  const titleInput = $('#ly-title');
+  const findBtn = $('#ly-search');
 
   let shownTrack = null;
+  let shownTags = null;    // tags usadas na busca: se mudarem (editor de tags), procura de novo
+  let request = 0;         // número da busca atual: resposta de busca antiga é descartada
+  // A busca id ainda vale? Não vale se começou outra ou se as tags mudaram e o tick ainda não viu
+  const isCurrent = (id) => request === id && shownTrack?.tags === shownTags;
   let shown = null;        // letra exibida: { lines, synced, source, match, candidates, pick }
   let lineEls = [];
   let activeIdx = -1;
@@ -68,12 +77,17 @@
     };
   }
 
+  // Número de faixa no começo do nome do arquivo ("03 - ", "1-03 ", "07. "). Exige separador ou
+  // zero à esquerda para não comer nome de artista ("50 Cent - ...", "311 - ...")
+  const FILE_TRACK_NUMBER = /^\s*(?:\d{1,2}\s*[.\-_]+\s*|0\d\s+)+/;
+
   function artistAndTitle(t) {
     if (t.tags?.title) return { artist: t.tags.artist || '', title: t.tags.title };
-    const parts = t.title.split(' - ');
+    const name = t.title.replace(FILE_TRACK_NUMBER, '') || t.title;
+    const parts = name.split(' - ');
     return parts.length >= 2
       ? { artist: parts[0].trim(), title: parts.slice(1).join(' - ').trim() }
-      : { artist: '', title: t.title };
+      : { artist: '', title: name };
   }
 
   // Tira número de faixa e marcações como "(Live)", "[Remastered 2011]"
@@ -82,6 +96,13 @@
     .replace(/\s*[([][^)\]]*(live|ao vivo|remaster|version|versão|mix|edit|demo|mono|stereo)[^)\]]*[)\]]/gi, '')
     .replace(/\s+-\s+(live|ao vivo|remaster(ed)?)\b.*$/i, '')
     .trim();
+
+  // O que procurar na internet: o que foi digitado em PROCURAR ou, sem isso, o que diz a faixa
+  function searchQuery(t) {
+    if (t.lyricsQuery) return t.lyricsQuery;
+    const { artist, title } = artistAndTitle(t);
+    return { artist, name: cleanTitle(title) };
+  }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -106,9 +127,7 @@
     throw failure;
   }
 
-  async function searchLrclib(t) {
-    const { artist, title } = artistAndTitle(t);
-    const name = cleanTitle(title);
+  async function searchLrclib(t, { artist, name } = searchQuery(t)) {
     if (!name) return [];
     const params = new URLSearchParams({ track_name: name });
     if (artist) params.set('artist_name', artist);
@@ -137,9 +156,7 @@
   }
 
   // Reserva: lyrics.ovh (só texto, sem sincronia; precisa do artista)
-  async function searchLyricsOvh(t) {
-    const { artist, title } = artistAndTitle(t);
-    const name = cleanTitle(title);
+  async function searchLyricsOvh({ artist, name }) {
     if (!artist || !name) return null;
     const { data } = await fetchJson(`https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(name)}`, 'lyrics.ovh', 2);
     const ly = fromText(data?.lyrics?.replace(/^Paroles de la chanson .*\r?\n/, ''), 'LYRICS.OVH');
@@ -174,11 +191,12 @@
     }).join('\n');
   }
 
-  function saveToCache(t, ly) {
+  // key: passe a chave calculada antes da busca, pois as tags podem mudar no meio dela
+  function saveToCache(t, ly, key = cacheKey(t)) {
     if (!ONLINE_SOURCES.includes(ly.source)) return;
     const cache = readCache();
     const text = toText(ly);
-    cache[cacheKey(t)] = { source: ly.source, match: ly.match, text, instrumental: !!ly.instrumental, pick: ly.pick || 0, at: Date.now() };
+    cache[key] = { source: ly.source, match: ly.match, text, instrumental: !!ly.instrumental, pick: ly.pick || 0, at: Date.now() };
     // Passou do limite: descarta as mais antigas
     const keys = Object.keys(cache);
     if (keys.length > CACHE_MAX) {
@@ -196,6 +214,25 @@
     return ly && { ...ly, ...base };
   }
 
+  // LRCLIB e, se não der, lyrics.ovh. Devolve null se nenhum tem a letra; lança erro se o LRCLIB falhou
+  async function searchOnline(t, query, fallback = true) {
+    let ly = null;
+    let failure = null;
+    try {
+      const candidates = await searchLrclib(t, query);
+      if (candidates.length) ly = fromCandidate(candidates, 0);
+    } catch (err) {
+      failure = err;
+    }
+    if (!ly && fallback) {
+      try {
+        ly = await searchLyricsOvh(query);
+      } catch { /* a reserva também falhou: vale o erro do LRCLIB */ }
+    }
+    if (!ly && failure) throw failure;
+    return ly;
+  }
+
   async function loadLyrics(t) {
     if (t.lrcFile) {
       const ly = fromText(await t.lrcFile.text(), 'ARQUIVO .LRC');
@@ -210,22 +247,16 @@
     const cached = fromCache(t);
     if (cached && (cached.synced || cached.instrumental)) return cached;
 
-    let ly = null;
-    let failure = null;
-    try {
-      const candidates = await searchLrclib(t);
-      if (candidates.length) ly = fromCandidate(candidates, 0);
-    } catch (err) {
-      failure = err;
+    const key = cacheKey(t);
+    const query = searchQuery(t);
+    if (cached) {
+      const better = await searchOnline(t, query, false).catch(() => null);
+      if (!better?.synced) return cached;
+      saveToCache(t, better, key);
+      return better;
     }
-    if (cached && !ly?.synced) return cached;
-    if (!ly) {
-      try {
-        ly = await searchLyricsOvh(t);
-      } catch { /* a reserva também falhou: vale o erro do LRCLIB */ }
-    }
-    if (!ly && failure) throw failure;
-    if (ly) saveToCache(t, ly);
+    const ly = await searchOnline(t, query);
+    if (ly) saveToCache(t, ly, key);
     return ly;
   }
 
@@ -239,17 +270,18 @@
   function scheduleUpgrade(t, attempt = 0) {
     clearTimeout(upgradeTimer);
     if (attempt >= UPGRADE_DELAYS.length) return;
+    const id = request;
     upgradeTimer = setTimeout(async () => {
-      if (shownTrack !== t || shown?.synced) return;
+      if (!isCurrent(id) || shown?.synced) return;
       let candidates;
       try {
         candidates = await searchLrclib(t);
       } catch {
-        scheduleUpgrade(t, attempt + 1);
+        if (request === id) scheduleUpgrade(t, attempt + 1);
         return;
       }
       const i = candidates.findIndex((c) => c.syncedLyrics);
-      if (i < 0 || shownTrack !== t || shown?.synced) return;
+      if (i < 0 || !isCurrent(id) || shown?.synced) return;
       const ly = fromCandidate(candidates, i);
       saveToCache(t, ly);
       t.lyricsPromise = Promise.resolve(ly);
@@ -316,7 +348,11 @@
   }
 
   async function showTrack(t) {
+    const id = ++request;
+    if (t !== shownTrack || t?.tags !== shownTags) fillSearch(t);
     shownTrack = t;
+    shownTags = t?.tags;
+    findBtn.disabled = !t;
     updateOffsetLabel();
     if (!t) {
       setStatus(['Nenhuma faixa tocando.']);
@@ -327,23 +363,68 @@
     showMessage('Procurando letra…');
     t.lyricsPromise ||= loadLyrics(t).catch((err) => ({ error: err.message || String(err) }));
     const ly = await t.lyricsPromise;
-    if (shownTrack !== t) return;
+    if (!isCurrent(id)) return;
     if (!ly) {
       setStatus(['Sem letra para ', bold(t.title)]);
-      showMessage('Letra não encontrada.\nDica: coloque um arquivo .lrc com o mesmo nome do MP3 na pasta.');
+      showMessage('Letra não encontrada.\nConfira o artista e o título acima e clique em PROCURAR, ou coloque um arquivo .lrc com o mesmo nome do MP3 na pasta.');
     } else if (ly.error) {
       t.lyricsPromise = null; // tenta de novo na próxima vez
       setStatus(['Falha ao buscar a letra: ', ly.error]);
       showMessage('Não foi possível buscar a letra agora.\nClique aqui para tentar de novo.');
-      linesEl.addEventListener('click', () => { if (shownTrack === t && !shown) showTrack(t); }, { once: true });
+      linesEl.addEventListener('click', () => { if (request === id && !shown) showTrack(t); }, { once: true });
     } else {
       showLyrics(t, ly);
     }
   }
 
+  /* ---------- Procurar com artista e título digitados ---------- */
+
+  function fillSearch(t) {
+    const { artist, name } = t ? searchQuery(t) : { artist: '', name: '' };
+    artistInput.value = artist;
+    titleInput.value = name;
+  }
+
+  findForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const t = shownTrack;
+    if (!t || findBtn.disabled) return;
+    const query = { artist: artistInput.value.trim(), name: titleInput.value.trim() };
+    if (!query.name) { titleInput.focus(); setStatus(['Digite o título da música.']); return; }
+    const id = ++request;
+    const key = cacheKey(t);
+    findBtn.disabled = true;
+    otherBtn.disabled = true;
+    setStatus(['Procurando letra…']);
+    if (!shown) showMessage('Procurando letra…');
+    const wanted = [query.artist, query.name].filter(Boolean).join(' - ');
+    try {
+      const ly = await searchOnline(t, query);
+      if (!isCurrent(id)) return;
+      if (ly) {
+        t.lyricsQuery = query; // OUTRA continua nesta busca
+        saveToCache(t, ly, key);
+        t.lyricsPromise = Promise.resolve(ly);
+        showLyrics(t, ly);
+      } else {
+        // A letra que já estava na tela continua lá
+        setStatus(['Sem letra para ', bold(wanted)]);
+        if (!shown) showMessage('Letra não encontrada.\nTente mudar o artista ou o título.');
+      }
+    } catch (err) {
+      if (!isCurrent(id)) return;
+      setStatus(['Falha ao buscar a letra: ', err.message]);
+      if (!shown) showMessage('Não foi possível buscar a letra agora.\nClique em PROCURAR para tentar de novo.');
+    } finally {
+      otherBtn.disabled = false;
+      if (request === id) findBtn.disabled = false;
+    }
+  });
+
   otherBtn.addEventListener('click', async () => {
     const t = shownTrack;
     if (!t || !shown) return;
+    const id = request;
     let { candidates } = shown;
     // Letra guardada no cache: busca de novo no LRCLIB para oferecer a próxima opção
     if (!candidates) {
@@ -352,13 +433,14 @@
       try {
         candidates = await searchLrclib(t);
       } catch (err) {
-        if (shownTrack === t) showLyrics(t, shown);
+        if (!isCurrent(id)) return;
+        showLyrics(t, shown);
         setStatus(['Falha ao buscar outra letra: ', err.message]);
         return;
       } finally {
         otherBtn.disabled = false;
       }
-      if (shownTrack !== t) return;
+      if (!isCurrent(id)) return;
       if (!candidates.length) { setStatus(['O LRCLIB não tem outra letra para ', bold(t.title)]); return; }
     }
     const pick = ((shown.candidates ? shown.pick : shown.cached && shown.source === 'LRCLIB' ? shown.pick : -1) + 1) % candidates.length;
@@ -437,7 +519,8 @@
     if (!settings.showLyrics) return;
     const t = loadedTrack || currentTrack;
     // Espera as tags da faixa serem lidas (podem conter a letra ou o artista certo)
-    if (t !== shownTrack && (!t || t.tags)) showTrack(t);
+    // e procura de novo se elas mudarem com a faixa na tela
+    if ((t !== shownTrack || t?.tags !== shownTags) && (!t || t.tags)) showTrack(t);
     follow();
   }
 

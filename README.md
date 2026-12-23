@@ -83,6 +83,8 @@ O botão **LY** abre a janela de letra. A letra é procurada nesta ordem:
 
 Se mesmo assim der erro, clique na área da letra para tentar de novo.
 
+**PROCURAR** busca a letra na internet com o artista e o título dos campos ao lado, que já vêm preenchidos e podem ser corrigidos. Use quando a letra não for encontrada ou vier de outra música; a encontrada fica guardada para esta faixa. Ao mudar as tags da música que está tocando, a letra é procurada de novo sozinha.
+
 **GRAVAR** coloca a letra baixada (LRCLIB ou lyrics.ovh) dentro do MP3, já com o ajuste de sincronia aplicado. Assim ela aparece em qualquer computador e em outros players, sem depender da internet. Na versão de navegador, baixa uma cópia da música com a letra.
 
 Letras sincronizadas destacam a linha atual e rolam sozinhas; clique numa linha para pular para aquele trecho. **−0,5s / +0,5s** ajustam a sincronia (útil em gravações ao vivo) e **OUTRA** tenta o próximo resultado do LRCLIB quando a letra vier errada (ou sem sincronia); a escolhida fica guardada.

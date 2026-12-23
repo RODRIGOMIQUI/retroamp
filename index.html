@@ -179,6 +179,11 @@
           <button class="btn" id="ly-other" type="button" title="Letra errada? Tentar outro resultado do LRCLIB">OUTRA</button>
           <button class="btn" id="ly-save" type="button" title="Gravar esta letra dentro do MP3 (com o ajuste de sincronia), para não depender da internet. No navegador, baixa uma cópia." hidden>GRAVAR</button>
         </div>
+        <form class="ly-find" id="ly-find" autocomplete="off">
+          <input class="field" id="ly-artist" type="text" placeholder="Artista" aria-label="Artista para procurar a letra" spellcheck="false">
+          <input class="field" id="ly-title" type="text" placeholder="Título" aria-label="Título para procurar a letra" spellcheck="false">
+          <button class="btn" id="ly-search" type="submit" title="Procurar a letra na internet com este artista e título">PROCURAR</button>
+        </form>
         <div class="ly-lines" id="ly-lines"></div>
       </div>
     </section>
